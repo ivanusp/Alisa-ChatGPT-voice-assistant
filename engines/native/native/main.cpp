@@ -51,11 +51,11 @@ int main(int argc,char **argv){
             refresh_web_auth(state/"web-session.json");
             std::cout<<json{{"ok",true},{"credentials_printed",false}}.dump()<<"\n";return 0;
         }
-        if(action=="serve"||action=="serve-test"){
+        if(action=="serve"||action=="serve-test"||action=="serve-capsula"){
             fs::create_directories(runtime_directory);fs::permissions(runtime_directory,fs::perms::owner_all);
             SocketOwner owner;owner.fd=open((runtime_directory/"daemon.lock").c_str(),O_RDWR|O_CREAT|O_CLOEXEC,0600);
             if(owner.fd<0||flock(owner.fd,LOCK_EX|LOCK_NB)<0)throw std::runtime_error("client_already_running");
-            VoiceDaemon daemon(state,action=="serve-test");daemon.serve();return 0;
+            VoiceDaemon daemon(state,action=="serve-test",action=="serve-capsula");daemon.serve();return 0;
         }
         if(action=="url"){
             auto auth=read_json(state/"ui-auth.json");

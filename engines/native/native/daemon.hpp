@@ -12,7 +12,7 @@ inline std::string safe_error(const std::exception &exc){
 }
 
 class VoiceDaemon {
-    fs::path state,base;Settings settings;bool test_mode;
+    fs::path state,base;Settings settings;bool test_mode,capsula_mode;
     std::unique_ptr<StationAgent> agent;
     std::shared_ptr<VoiceCall> call;
     std::shared_ptr<Child> indicator;
@@ -26,7 +26,7 @@ class VoiceDaemon {
     void close_cue(){
         if(test_mode||stopping||ending)return;
         try{
-            PcmOutput pcm("default");
+            PcmOutput pcm(capsula_mode?"pulse:master":"default");
             for(int block=0;block<10;++block){
                 short samples[960*2];
                 mode_cue_block(false,block,samples);pcm.write(samples,960);
@@ -54,7 +54,7 @@ class VoiceDaemon {
                 auto still_current=[&]{std::lock_guard<std::mutex> lock(mutex);
                     return request.value("_generation",0UL)==generation&&!stopping&&!ending;};
                 if(!still_current())throw std::runtime_error("call_cancelled");
-                if(!test_mode){
+                if(!test_mode&&!capsula_mode){
                     light=std::make_shared<Child>();light->start({"sh",(base/"indicator.sh").string()},{});
                     int readfd=fcntl(light->output,F_DUPFD_CLOEXEC,3);
                     indicator_reader=std::thread([readfd]{char b[128];while(read(readfd,b,sizeof(b))>0){}close(readfd);});
@@ -67,8 +67,8 @@ class VoiceDaemon {
                 if(!entry.value("account_id",std::string()).empty()&&entry["account_id"]!=account)throw std::runtime_error("chat_account_mismatch");
                 CallOptions options;
                 options.voice=settings.view().value("voice",std::string("cove"));
-                options.device=test_mode?"null":"default";
-                if(!test_mode)options.microphone=(runtime_directory/"microphone.sock").string();
+                options.device=test_mode?"null":(capsula_mode?"pulse:master":"default");options.capsula_microphone=capsula_mode;
+                if(!test_mode&&!capsula_mode)options.microphone=(runtime_directory/"microphone.sock").string();
                 options.conversation_id=entry.value("conversation_id",std::string());
                 options.parent_message_id=entry.value("parent_message_id",std::string());
                 options.voice_session_id=entry.value("voice_session_id",std::string());
@@ -111,8 +111,8 @@ class VoiceDaemon {
         if(agent)agent->idle();
     }
 public:
-    VoiceDaemon(fs::path directory,bool synthetic):state(std::move(directory)),base(state.parent_path()),settings(state/"settings.json"),test_mode(synthetic){
-        if(!test_mode){
+    VoiceDaemon(fs::path directory,bool synthetic,bool capsula=false):state(std::move(directory)),base(state.parent_path()),settings(state/"settings.json"),test_mode(synthetic),capsula_mode(capsula){
+        if(!test_mode&&!capsula_mode){
             fs::create_directories(runtime_directory);fs::permissions(runtime_directory,fs::perms::owner_all);
             fs::copy_file(base/"focus-0.wav",runtime_directory/"focus-0.wav",fs::copy_options::overwrite_existing);
             agent=std::make_unique<StationAgent>(base,[this](const json &event){
@@ -147,7 +147,7 @@ public:
             active=call;}
         if(active)info["audio"]=active->stats();
         info["rss_kib"]=rss_kib();info["pid"]=getpid();info["test_mode"]=test_mode;
-        info["agent_connected"]=test_mode||(agent&&agent->connected());
+        info["capsula_mode"]=capsula_mode;info["agent_connected"]=test_mode||(agent&&agent->connected());
         if(agent){
             std::lock_guard<std::mutex> lock(agent->metadata_mutex);info["native"]=json::object();
             for(const char *key:{"mode","focus_ready","native_state","commands","recognition_starts","wake_blocks","wire_format"})

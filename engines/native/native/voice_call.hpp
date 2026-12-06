@@ -2,6 +2,7 @@
 #include "common.hpp"
 #include "web_auth.hpp"
 #include "alsa.hpp"
+#include "children.hpp"
 #include "playout.hpp"
 #ifdef ALISA_USE_NETEQ
 #include "neteq_c.h"
@@ -32,7 +33,7 @@ struct CallOptions {
     std::string synthetic_text="Проверка экспериментального клиента. Ответь одним словом: готово.";
     std::string expected_reply="готов";
     std::vector<int16_t> probe_pcm;
-    bool probe=false;
+    bool probe=false,capsula_microphone=false;
 #ifdef ALISA_TRANSPORT_STUDY
     bool normal_speed=false,correct_receiver_reports=false;
 #endif
@@ -429,6 +430,15 @@ public:
                 throw std::runtime_error(server_state.error.empty()?"call_cancelled":server_state.error);
             if(options.connected)options.connected();
         }
+                std::unique_ptr<Child> capsula_recorder;
+        std::deque<unsigned char> capsula_pcm;
+
+        auto capsula_allowed=[](){
+            std::ifstream gpio("/sys/class/gpio/gpio446/value");
+            char value='0';
+            return bool(gpio>>value)&&value=='1';
+        };
+
         auto start=Clock::now(),tick=start;
         bool asked=false;bool starving=false;
 #ifndef ALISA_USE_NETEQ
@@ -450,7 +460,71 @@ public:
             }
             if(Clock::now()-tick>std::chrono::milliseconds(30)){tick=Clock::now();++loop_overruns;}
             int16_t in[320]{};unsigned char encoded[400];
-            if(input_owner.fd>=0){
+                        if(options.capsula_microphone&&!options.probe){
+                if(!capsula_allowed()){
+                    if(capsula_recorder){
+                        kill(capsula_recorder->pid,SIGTERM);
+                        capsula_recorder.reset();
+                        opus_encoder_ctl(encoder.get(),OPUS_RESET_STATE);
+                    }
+                    capsula_pcm.clear();
+                    microphone_bound=false;
+                    ++muted_frames;
+                }else{
+                    if(!capsula_recorder){
+                        capsula_recorder=std::make_unique<Child>();
+                        capsula_recorder->start({
+                            "/usr/bin/parec",
+                            "--device=speex",
+                            "--raw",
+                            "--format=s16le",
+                            "--rate=16000",
+                            "--channels=1",
+                            "--latency-msec=40"
+                        },{});
+                        int fd=capsula_recorder->output;
+                        int flags=fcntl(fd,F_GETFL);
+                        if(flags<0||fcntl(fd,F_SETFL,flags|O_NONBLOCK)<0)
+                            throw std::runtime_error("mic_nonblock_failed");
+                        microphone_bound=true;
+                    }
+                    unsigned char buffer[1280];
+                    for(int i=0;i<8;++i){
+                        auto n=read(capsula_recorder->output,buffer,sizeof(buffer));
+                        if(n==0)throw std::runtime_error("mic_stream_closed");
+                        if(n<0){
+                            if(errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR)
+                                throw std::runtime_error("mic_read_failed");
+                            break;
+                        }
+                        ++microphone_frames;
+                        time_first(first_mic_ms);
+                        for(int j=0;j<n;++j)capsula_pcm.push_back(buffer[j]);
+                    }
+                    while(capsula_pcm.size()>1280){
+                        capsula_pcm.pop_front();
+                        capsula_pcm.pop_front();
+                    }
+                    if(capsula_pcm.size()>=640){
+                        for(int i=0;i<320;++i){
+                            unsigned int lo=capsula_pcm.front();
+                            capsula_pcm.pop_front();
+                            unsigned int hi=capsula_pcm.front();
+                            capsula_pcm.pop_front();
+                            in[i]=static_cast<int16_t>(lo|(hi<<8));
+                        }
+                    }
+                    if(!capsula_allowed()){
+                        std::fill(std::begin(in),std::end(in),0);
+                        capsula_pcm.clear();
+                        opus_encoder_ctl(encoder.get(),OPUS_RESET_STATE);
+                        ++muted_frames;
+                    }else{
+                        for(short value:in)
+                            if(value){++microphone_nonzero;break;}
+                    }
+                }
+            }else if(input_owner.fd>=0){
                 short block[160];
                 for(int i=0;i<16;++i){auto count=recv(input_owner.fd,block,sizeof(block),MSG_DONTWAIT);
                     if(count<0&&errno!=EAGAIN&&errno!=EWOULDBLOCK&&errno!=EINTR)++microphone_read_errors;

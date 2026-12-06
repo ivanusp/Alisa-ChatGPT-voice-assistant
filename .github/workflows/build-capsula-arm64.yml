@@ -23,7 +23,7 @@ jobs:
           curl -fLO https://github.com/rison1337/Alisa-ChatGPT-voice-assistant/releases/download/v0.2.0/alisa-voice-sources.tar.gz.sha256
           sha256sum -c alisa-voice-sources.tar.gz.sha256
           tar -xzf alisa-voice-sources.tar.gz --strip-components=1
-          git restore --source=HEAD -- engines/native/native/alsa.hpp engines/native/native/main.cpp engines/native/native/ca_store.hpp engines/native/native/http_server.hpp engines/native/native/common.hpp
+          git restore --source=HEAD -- engines/native/native
           grep -q capsula-audio-test engines/native/native/main.cpp
 
       - name: Install Zig
