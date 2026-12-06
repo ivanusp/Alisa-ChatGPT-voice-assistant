@@ -1,9 +1,15 @@
 #pragma once
 #include <dlfcn.h>
 #include <stdexcept>
+#include <cstdint>
+#include <cstring>
 
 class PcmOutput {
     void *library=nullptr,*pcm=nullptr;
+    void *pulse=nullptr;
+    void (*pulse_free)(void *)=nullptr;
+    int (*pulse_write)(void *,const void *,size_t,int *)=nullptr;
+    int (*pulse_drain)(void *,int *)=nullptr;
     long (*writei)(void *,const void *,unsigned long)=nullptr;
     int (*recover)(void *,int,int)=nullptr;
     int (*drop)(void *)=nullptr;
@@ -17,6 +23,20 @@ public:
     explicit PcmOutput(const char *device){
       void *sw=nullptr;void (*free_sw)(void *)=nullptr;
       try {
+        if(std::strcmp(device,"pulse:master")==0){
+            library=dlopen("libpulse-simple.so.0",RTLD_NOW|RTLD_LOCAL);
+            if(!library)throw std::runtime_error("pulse_unavailable");
+            struct Spec {int format;uint32_t rate;uint8_t channels;};
+            struct Attr {uint32_t maxlength,tlength,prebuf,minreq,fragsize;};
+            auto create=symbol<void*(*)(const char*,const char*,int,const char*,const char*,const Spec*,const void*,const Attr*,int*)>("pa_simple_new");
+            pulse_free=symbol<decltype(pulse_free)>("pa_simple_free");
+            pulse_write=symbol<decltype(pulse_write)>("pa_simple_write");
+            pulse_drain=symbol<decltype(pulse_drain)>("pa_simple_drain");
+            Spec spec{3,48000,2};Attr attr{uint32_t(-1),15360,uint32_t(-1),3840,uint32_t(-1)};int err=0;
+            pulse=create(nullptr,"Capsula Voice",1,"master","Voice playback",&spec,nullptr,&attr,&err);
+            if(!pulse)throw std::runtime_error("pulse_open_failed");
+            return;
+        }
         library=dlopen("libasound.so.2",RTLD_NOW|RTLD_LOCAL);
         if(!library)throw std::runtime_error("alsa_unavailable");
         auto open_pcm=symbol<int(*)(void **,const char *,int,int)>("snd_pcm_open");
@@ -39,8 +59,9 @@ public:
         free_sw(sw);sw=nullptr;
       }catch(...){if(sw&&free_sw)free_sw(sw);if(pcm&&close_pcm)close_pcm(pcm);pcm=nullptr;if(library)dlclose(library);library=nullptr;throw;}
     }
-    void drain(){auto fn=symbol<int(*)(void *)>("snd_pcm_drain");if(fn(pcm)<0)throw std::runtime_error("alsa_drain_failed");}
+    void drain(){if(pulse){int e=0;if(pulse_drain(pulse,&e)<0)throw std::runtime_error("pulse_drain_failed");return;}auto fn=symbol<int(*)(void *)>("snd_pcm_drain");if(fn(pcm)<0)throw std::runtime_error("alsa_drain_failed");}
     void write(const short *samples,unsigned long frames){
+        if(pulse){int e=0;if(pulse_write(pulse,samples,frames*4,&e)<0)throw std::runtime_error("pulse_write_failed");return;}
         unsigned long at=0;int failures=0;
         while(at<frames){
             long n=writei(pcm,samples+at*2,frames-at);
@@ -48,5 +69,5 @@ public:
             if(!n)throw std::runtime_error("alsa_zero_write");at+=static_cast<unsigned long>(n);
         }
     }
-    ~PcmOutput(){if(pcm){drop(pcm);close_pcm(pcm);}if(library)dlclose(library);}
+    ~PcmOutput(){if(pulse)pulse_free(pulse);if(pcm){drop(pcm);close_pcm(pcm);}if(library)dlclose(library);}
 };

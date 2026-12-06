@@ -10,6 +10,11 @@ int main(int argc,char **argv){
     fs::path state=argc>2?argv[2]:"/data/opt/alisa-standalone/state";
     try{
         std::string action=argc>1?argv[1]:"info";
+        if(action=="capsula-audio-test"){
+            PcmOutput output("pulse:master");
+            for(int block=0;block<10;++block){short samples[1920];mode_cue_block(true,block,samples);output.write(samples,960);}
+            output.drain();std::cout<<json{{"ok",true},{"output","pulse:master"}}.dump()<<"\n";return 0;
+        }
         if(action=="info"){
             std::cout<<json{{"version","0.1-experimental"},
 #ifdef ALISA_USE_NETEQ

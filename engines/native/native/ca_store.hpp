@@ -11,6 +11,7 @@ struct CaStore {
 };
 
 inline CaStore ca_store(std::initializer_list<const char *> candidates={
+        "/etc/ssl/certs/ca-certificates.crt",
         "/system/vendor/quasar/certs/ca-certificates.crt",
         "/system/vendor/quasar/ca-certificates.crt"}){
     CaStore store;

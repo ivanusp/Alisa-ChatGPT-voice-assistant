@@ -107,7 +107,7 @@ public:
         }
         listener=socket(AF_INET,SOCK_STREAM|SOCK_CLOEXEC,0);if(listener<0)throw std::runtime_error("control_socket_failed");
         int yes=1;setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof(yes));
-        sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(port);addr.sin_addr.s_addr=INADDR_ANY;
+        sockaddr_in addr{};addr.sin_family=AF_INET;addr.sin_port=htons(port);addr.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
         if(bind(listener,reinterpret_cast<sockaddr *>(&addr),sizeof(addr))<0||listen(listener,4)<0)throw std::runtime_error("control_bind_failed");
     }
     void run(){

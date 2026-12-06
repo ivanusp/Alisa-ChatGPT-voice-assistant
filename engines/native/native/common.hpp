@@ -15,7 +15,7 @@ using json=nlohmann::json;
 using Clock=std::chrono::steady_clock;
 namespace fs=std::filesystem;
 inline std::atomic<bool> stopping{false};
-inline const fs::path runtime_directory="/tmp/alisa-standalone";
+inline const fs::path runtime_directory="/tmp/capsula-voice-runtime";
 inline std::string random_id() {
     unsigned char b[16];if(RAND_bytes(b,sizeof(b))!=1)throw std::runtime_error("random_failed");
     b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
