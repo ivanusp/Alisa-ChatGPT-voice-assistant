@@ -1,33 +1,66 @@
+
 name: Capsula Mini ARM64
 
 on:
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
-  prepare:
+  build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            cmake ninja-build llvm \
-            gcc-aarch64-linux-gnu \
-            g++-aarch64-linux-gnu \
-            python3 pkg-config
+          sudo apt-get install -y ninja-build clang lld llvm cmake perl make
 
-      - name: Check build environment
+      - name: Download sources
         run: |
-          aarch64-linux-gnu-g++ --version
-          cmake --version
-          python3 --version
-          ls -la engines/native
-          ls -la engines/native/scripts
-          cat engines/native/CMakeLists.txt
-          cat engines/native/scripts/build_native.py
+          curl -fLO https://github.com/rison1337/Alisa-ChatGPT-voice-assistant/releases/download/v0.2.0/alisa-voice-sources.tar.gz
+          curl -fLO https://github.com/rison1337/Alisa-ChatGPT-voice-assistant/releases/download/v0.2.0/alisa-voice-sources.tar.gz.sha256
+          sha256sum -c alisa-voice-sources.tar.gz.sha256
+          tar -xzf alisa-voice-sources.tar.gz --strip-components=1
+
+      - name: Install Zig
+        run: |
+          curl -fLo zig.tar.xz https://ziglang.org/download/0.14.1/zig-x86_64-linux-0.14.1.tar.xz
+          echo '24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c  zig.tar.xz' | sha256sum -c -
+          mkdir -p engines/native/toolchains
+          tar -xJf zig.tar.xz -C engines/native/toolchains
+
+      - name: Adapt build for ARM64
+        run: |
+          sed -i \
+            -e 's/arm-linux-gnueabihf.2.28/aarch64-linux-gnu.2.28/g' \
+            -e 's/CMAKE_SYSTEM_PROCESSOR arm)/CMAKE_SYSTEM_PROCESSOR aarch64)/g' \
+            -e 's/linux-armv4/linux-aarch64/g' \
+            engines/native/scripts/build_native.py
+
+      - name: Build ARM64 dependencies
+        run: |
+          python3 engines/native/scripts/build_native.py --jobs 4
+
+      - name: Build voice client
+        run: |
+          cmake -S engines/native -B engines/native/build/client -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/engines/native/build/arm/toolchain.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DALISA_USE_NETEQ=ON
+          cmake --build engines/native/build/client \
+            --target alisa-standalone --parallel 4
+
+      - name: Verify binary
+        run: |
+          file engines/native/build/client/alisa-standalone
+          readelf -h engines/native/build/client/alisa-standalone
+          readelf -V engines/native/build/client/alisa-standalone
+
+      - name: Upload ARM64 client
+        uses: actions/upload-artifact@v4
+        with:
+          name: capsula-mini-arm64
+          path: engines/native/build/client/alisa-standalone
+          if-no-files-found: error
